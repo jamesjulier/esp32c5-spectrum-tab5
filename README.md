@@ -28,11 +28,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/tab5-5ghz.jpg" width="440" alt="An M5Stack Tab5 with a LilyGO T-Dongle-C5, zoomed in on 5 GHz channel 52 with 80 MHz channel blocks">
-  <img src="docs/images/tab5-density.jpg" width="440" alt="An M5Stack Tab5 with a LilyGO T-Dongle-C5, showing the 2.4 GHz density view under the live trace">
+  <img src="docs/images/tab5-5ghz.jpg" width="440" alt="An M5Stack Tab5 with a LilyGO T-Dongle-C5, showing 5 GHz channels 36 to 64 with 20 MHz channel blocks and the channel scorecard">
+  <img src="docs/images/tab5-5ghz-zoom.jpg" width="440" alt="An M5Stack Tab5 with a LilyGO T-Dongle-C5, zoomed in on 5 GHz channel 52">
 </p>
 
-<p align="center"><sub>Studio backdrop edited from photos of the real device. Every screen is an unedited screenshot from the Tab5.</sub></p>
+<p align="center"><sub>Photos of the real device on a studio backdrop. The screens are as photographed, only straightened.</sub></p>
 
 ## What is it?
 
