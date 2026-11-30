@@ -1,0 +1,40 @@
+menu "Mooncake UI"
+
+config MCUI_ENABLE_CORE
+    bool "Enable L2 mcui::core (headless primitives, input, observable, animations)"
+    default y
+
+config MCUI_ENABLE_KIT
+    bool "Enable L3 mcui::kit (declarative page builder and widgets)"
+    depends on MCUI_ENABLE_CORE
+    default y
+
+config MCUI_RENDER_VECTOR
+    bool "Enable L1 vector rendering"
+    default n
+
+config MCUI_RENDER_EFFECTS
+    bool "Enable L1 rendering effects"
+    default n
+
+config MCUI_RENDER_TTF
+    bool "Enable L1 runtime TrueType fonts"
+    default n
+
+config MCUI_RENDER_CODEC_QOI
+    bool "Enable L1 QOI image codec"
+    default n
+
+config MCUI_RENDER_CODEC_PNG
+    bool "Enable L1 PNG image codec"
+    default n
+
+config MCUI_RENDER_CODEC_JPEG
+    bool "Enable L1 JPEG image codec"
+    default n
+
+config MCUI_RENDER_CODEC_GIF
+    bool "Enable L1 GIF image codec"
+    default n
+
+endmenu
