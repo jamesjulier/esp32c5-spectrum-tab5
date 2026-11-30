@@ -1,0 +1,7 @@
+dependencies:
+  idf:
+    version: ">=5.5.0"
+  espressif/usb_host_cdc_acm: "^2.0.0"
+  M5GFX:
+    git: "https://github.com/m5stack/M5GFX.git"
+    version: "d91077b9a607b59404e4e4a49f775c792bfae382"

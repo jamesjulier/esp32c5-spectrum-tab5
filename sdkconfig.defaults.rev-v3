@@ -1,0 +1,2 @@
+# ESP32-P4 silicon v3.x (later Tab5 units). Untested here: the unit this was built on is v1.3.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y

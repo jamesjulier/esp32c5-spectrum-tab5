@@ -1,0 +1,44 @@
+dependencies:
+  M5GFX:
+    component_hash: b838d96e393f9284145b777b8c84617070c4e5bb233b64d57553876173cca72f
+    dependencies: []
+    source:
+      git: https://github.com/m5stack/M5GFX.git
+      path: .
+      type: git
+    version: d91077b9a607b59404e4e4a49f775c792bfae382
+  espressif/usb_host_cdc_acm:
+    component_hash: 5bc1372b46de79ccae1dd17de48e30dfa1e8ab75269c2ebf54da01370f9e42fb
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    - name: espressif/usb
+      registry_url: https://components.espressif.com
+      require: public
+      rules:
+      - if: idf_version >=6.0
+      - if: target not in ["linux"]
+      version: ^1.0.0
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    - linux
+    version: 2.4.1
+  idf:
+    source:
+      type: idf
+    version: 5.5.5
+direct_dependencies:
+- M5GFX
+- espressif/usb_host_cdc_acm
+- idf
+manifest_hash: 56be3bf49951ea0b86cf2a4c313c1746e6a17b01215d8b228244d893e494df85
+target: esp32p4
+version: 2.0.0
