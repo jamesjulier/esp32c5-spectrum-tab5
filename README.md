@@ -164,6 +164,10 @@ built-in USB serial port. Only the T-Dongle-C5 has been tried on a Tab5 so far.
 - **Two ESP32-P4 chip revisions.** Tab5 units have shipped with ESP32-P4 v1.x and v3.x silicon, and
   a build for one does not start on the other. The boot log says which you have
   (`chip revision: v1.3`). The v1.x build is the tested one.
+- **Runs from a launcher too.** If a launcher app sits in the Tab5's factory partition and installs
+  this app into an OTA slot, a **Launcher** button appears top right and goes back to it. Flashed on
+  its own, there is no button. The app reads the partition table at run time, so it does not mind
+  which slot it is in.
 - **Built with** ESP-IDF 5.5, [MooncakeUI](https://github.com/Forairaaaaa/mooncake-ui) for the
   interface, and [M5GFX](https://github.com/m5stack/M5GFX) for the screen and touch.
 
