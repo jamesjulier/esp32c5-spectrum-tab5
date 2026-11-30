@@ -435,8 +435,10 @@ void Text(Canvas& c, uint32_t id, int x, int y, const char* s, const mcui::rende
 }
 
 // ── Header ──────────────────────────────────────────────────────────────────────────────────
-// A launcher in the factory partition to go back to (launcher.h); read once at start.
+// A launcher in the factory partition to go back to (launcher.h); read once at start. Quit asks first,
+// in a small sheet, because leaving drops the waterfall history.
 bool g_launcher = false;
+bool g_quit_open = false;
 constexpr int kHdrBtnW = 132, kHdrBtnGap = 16;
 
 void DrawHeader(Canvas& c) {
@@ -671,7 +673,7 @@ void DrawPanel(Canvas& c) {
 }
 
 // ── Kit chrome: controls, header buttons, the waiting card ─────────────────────────────────
-enum class Action { kNone, kPane, kOverlay, kWidth, kPeak, kPause, kClear, kDemoOn, kDemoOff, kFullBand, kLauncher };
+enum class Action { kNone, kPane, kOverlay, kWidth, kPeak, kPause, kClear, kDemoOn, kDemoOff, kFullBand, kQuit, kQuitCancel, kQuitConfirm };
 
 mcui::kit::PageContext Context(Canvas* canvas, const InputEvent* input, const GestureEvent* gesture, Rect viewport) {
   mcui::kit::PageContext ctx{};
@@ -696,9 +698,49 @@ mcui::kit::ButtonVariant Variant(bool on) {
   return on ? mcui::kit::ButtonVariant::kPrimary : mcui::kit::ButtonVariant::kSecondary;
 }
 
+Action BuildKitControls(Canvas* canvas, const InputEvent* input, const GestureEvent* gesture);
+
+Action BuildQuitSheet(Canvas* canvas, const InputEvent* input, const GestureEvent* gesture) {
+  Action action = Action::kNone;
+  constexpr Rect card = R(kW / 2 - 300, kH / 2 - 150, 600, 300);
+  if (canvas) canvas->FillRect(HashId("quit.scrim"), R(0, 0, kW, kH), Color::FromHex(0x000000, 170));
+  // A tap outside the sheet is Cancel.
+  if (gesture && gesture->type == mcui::core::GestureType::kTap && !card.Contains({gesture->pos.x, gesture->pos.y, 1, 1}))
+    action = Action::kQuitCancel;
+  PageBuilder pb(Context(canvas, input, gesture, card));
+  pb.Card({.id = HashId("quit.card"), .gap = 12, .padding = 32, .height = card.height}, [&] {
+    pb.Label({.text = "Quit Spectrum?", .role = TextRole::kTitle, .height = 44});
+    pb.Label({.text = "Back to the launcher. The waterfall history is cleared.", .role = TextRole::kBody, .height = 64,
+              .max_lines = 2, .wrap = true});
+    pb.Spacer(20);
+    pb.HStack({.gap = 16, .height = 72}, [&] {
+      if (pb.Button({.id = HashId("quit.cancel"), .label = "Cancel", .width = 260, .height = 72}).clicked)
+        action = Action::kQuitCancel;
+      if (pb.Button({.id = HashId("quit.go"), .label = "Quit", .width = 260, .height = 72,
+                     .variant = mcui::kit::ButtonVariant::kPrimary}).clicked)
+        action = Action::kQuitConfirm;
+    });
+  });
+  return action;
+}
+
 Action BuildKit(Canvas* canvas, const InputEvent* input, const GestureEvent* gesture) {
   Action action = Action::kNone;
   g_next_hits.Clear();
+  if (g_quit_open) {
+    // Behind the sheet the controls are drawn but take no input.
+    if (canvas) BuildKitControls(canvas, nullptr, nullptr);
+    action = BuildQuitSheet(canvas, input, gesture);
+    std::swap(g_hits, g_next_hits);
+    return action;
+  }
+  action = BuildKitControls(canvas, input, gesture);
+  std::swap(g_hits, g_next_hits);
+  return action;
+}
+
+Action BuildKitControls(Canvas* canvas, const InputEvent* input, const GestureEvent* gesture) {
+  Action action = Action::kNone;
   {
     PageBuilder pb(Context(canvas, input, gesture, R(24, kCtrlY, kW - 48, kCtrlH)));
     pb.HStack({.gap = 16, .height = kCtrlH}, [&] {
@@ -753,10 +795,9 @@ Action BuildKit(Canvas* canvas, const InputEvent* input, const GestureEvent* ges
   }
   if (g_launcher) {
     PageBuilder pb(Context(canvas, input, gesture, R(kW - 24 - kHdrBtnW, 8, kHdrBtnW, 48)));
-    if (pb.Button({.id = HashId("hdr.launcher"), .label = "Launcher", .width = kHdrBtnW, .height = 48}).clicked)
-      action = Action::kLauncher;
+    if (pb.Button({.id = HashId("hdr.quit"), .label = "Quit", .width = kHdrBtnW, .height = 48}).clicked)
+      action = Action::kQuit;
   }
-  std::swap(g_hits, g_next_hits);
   return action;
 }
 
@@ -769,8 +810,13 @@ void Handle(Action a) {
     g_overlay = !g_overlay;
   } else if (a == Action::kFullBand) {
     FullBand();
-  } else if (a == Action::kLauncher) {
+  } else if (a == Action::kQuit) {
+    g_quit_open = true;
+  } else if (a == Action::kQuitCancel) {
+    g_quit_open = false;
+  } else if (a == Action::kQuitConfirm) {
     launcher::Return();   // restarts; returns only if it could not
+    g_quit_open = false;
   } else if (a == Action::kWidth) {
     // the overlay reads g_width_sel
   } else {
@@ -885,22 +931,26 @@ void OnInput(const InputEvent& ev) {
   if (ev.type == InputEventType::kPointerDown) {
     g_down = p;
     g_moved = false;
-    const bool plot_live = g_snap.has_data && !Waiting();
-    if (plot_live && In(p, kPlotX, kTraceY, kPlotW, kTraceH)) {
-      g_drag = Drag::kMarker;
-      g_down_near_marker = g_marker >= 0 && fabsf(p.x - BinToX(g_marker + 0.5f)) < 24;
-      if (!g_down_near_marker) SetMarkerFrom(p);
-      return;
+    if (g_quit_open) {
+      g_drag = Drag::kKit;   // the Quit sheet takes every touch while it is open
+    } else {
+      const bool plot_live = g_snap.has_data && !Waiting();
+      if (plot_live && In(p, kPlotX, kTraceY, kPlotW, kTraceH)) {
+        g_drag = Drag::kMarker;
+        g_down_near_marker = g_marker >= 0 && fabsf(p.x - BinToX(g_marker + 0.5f)) < 24;
+        if (!g_down_near_marker) SetMarkerFrom(p);
+        return;
+      }
+      if (plot_live && In(p, kPlotX, kPaneY, kPlotW, kPaneH)) {
+        g_drag = Drag::kPan;
+        g_pan_v0 = g_v0;
+        return;
+      }
+      if (In(p, kPlotX - 20, kStripY, kPlotW + 40, kStripH)) { g_drag = Drag::kStrip; return; }
+      if (In(p, kOvX, kOvY - 6, kOvW, kOvH + 12)) { g_drag = Drag::kOverview; return; }
+      if (In(p, kPanelX, kPanelListY, kPanelW, kPanelY + kPanelH - kPanelListY)) { g_drag = Drag::kPanel; return; }
+      g_drag = Drag::kKit;
     }
-    if (plot_live && In(p, kPlotX, kPaneY, kPlotW, kPaneH)) {
-      g_drag = Drag::kPan;
-      g_pan_v0 = g_v0;
-      return;
-    }
-    if (In(p, kPlotX - 20, kStripY, kPlotW + 40, kStripH)) { g_drag = Drag::kStrip; return; }
-    if (In(p, kOvX, kOvY - 6, kOvW, kOvH + 12)) { g_drag = Drag::kOverview; return; }
-    if (In(p, kPanelX, kPanelListY, kPanelW, kPanelY + kPanelH - kPanelListY)) { g_drag = Drag::kPanel; return; }
-    g_drag = Drag::kKit;
   }
   if (g_drag == Drag::kNone) return;
   if (ev.type == InputEventType::kPointerMove && (std::abs(p.x - g_down.x) > 10 || std::abs(p.y - g_down.y) > 10)) g_moved = true;
