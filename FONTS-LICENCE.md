@@ -1,12 +1,10 @@
 # Font licence
 
-`firmware/components/eng_spectrum_ui/eng_font_aa.c` holds glyphs rendered from two
-fonts by `firmware/tools/make_fonts.py`. Both are licensed under the SIL Open Font
-License 1.1, reproduced below. The fonts' Reserved Font Names are not used for this
-program.
+`main/fonts/*.h` hold glyphs rendered from **Inter** by `tools/make_fonts.sh` (MooncakeUI's
+`bake_font.py`). Inter is licensed under the SIL Open Font License 1.1, reproduced below. The
+font's Reserved Font Names are not used for this program.
 
 - **Inter**: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
-- **Manrope**: Copyright 2019 The Manrope Project Authors (https://github.com/sharanda/manrope)
 
 ```
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
