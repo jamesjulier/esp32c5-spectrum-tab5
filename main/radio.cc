@@ -13,11 +13,13 @@
 // DTR and RTS stay low: on the C5's USB Serial/JTAG they reset the chip.
 #include "radio.h"
 
+#include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <cstdio>
 #include <cstring>
 
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/stream_buffer.h"
@@ -41,7 +43,7 @@ struct Conn {
   uint8_t buf[16384];
   size_t len = 0;
 };
-Conn s_conn;
+EXT_RAM_BSS_ATTR Conn s_conn;
 
 void SetStatus(spec::Link link, const char* board, const char* status) {
   spec::Lock();
@@ -74,10 +76,16 @@ bool Fill(Conn& c, int timeout_ms) {
   if (s_gone) return false;
   if (timeout_ms < 0) timeout_ms = 0;
   if (c.len >= sizeof c.buf) c.len = 0;  // lost our place: start again
-  const size_t n = xStreamBufferReceive(s_rx, c.buf + c.len, sizeof c.buf - c.len,
-                                        pdMS_TO_TICKS(timeout_ms));
-  c.len += n;
-  return n > 0;
+  // Wait in short steps so an unplugged board is noticed at once, not at the end of a timeout.
+  const uint64_t end = spec::NowMs() + timeout_ms;
+  for (;;) {
+    const int64_t rem = static_cast<int64_t>(end - spec::NowMs());
+    const size_t n = xStreamBufferReceive(s_rx, c.buf + c.len, sizeof c.buf - c.len,
+                                          pdMS_TO_TICKS(std::clamp<int64_t>(rem, 0, 50)));
+    c.len += n;
+    if (n > 0) return true;
+    if (s_gone || rem <= 0) return false;
+  }
 }
 
 bool WriteLine(Conn& c, const char* cmd) {
@@ -246,6 +254,7 @@ bool Handshake(Conn& c) {
 }
 
 struct SweepPlan {
+  int band_idx;
   spec::Band band;
   uint32_t gen;
   bool paused, demo;
@@ -254,7 +263,7 @@ struct SweepPlan {
 SweepPlan Plan() {
   spec::Lock();
   const auto& m = spec::M();
-  SweepPlan p{spec::CurrentBand(), m.generation, m.paused, m.demo};
+  SweepPlan p{m.band % spec::kBandCount, spec::CurrentBand(), m.generation, m.paused, m.demo};
   spec::Unlock();
   return p;
 }
@@ -278,6 +287,36 @@ void Finish(const SweepPlan& p) {
   spec::Unlock();
 }
 
+// The overview: after each sweep of the band on screen, one slice of another band, round
+// robin, so the strip above the plot shows every band without stopping the live one.
+int s_ov_band = 0, s_ov_seg = 0;
+uint64_t s_ov_cycle_t0 = 0;
+
+bool NextOverview(int current, int* band, unsigned* centre) {
+  for (int tries = 0; tries < 2 * spec::kBandCount; tries++) {
+    if (s_ov_band == current || s_ov_seg >= spec::BandSegs(spec::kBands[s_ov_band])) {
+      s_ov_band = (s_ov_band + 1) % spec::kBandCount;
+      s_ov_seg = 0;
+      if (s_ov_band == 0) {
+        const uint64_t now = spec::NowMs();
+        if (s_ov_cycle_t0) ESP_LOGI(TAG, "overview: every band refreshed in %.1f s", (now - s_ov_cycle_t0) / 1000.0);
+        s_ov_cycle_t0 = now;
+      }
+      continue;
+    }
+    *band = s_ov_band;
+    *centre = spec::SegCentre(spec::kBands[s_ov_band], s_ov_seg++);
+    return true;
+  }
+  return false;
+}
+
+void FoldOverview(int band, unsigned centre, const uint8_t* codes) {
+  spec::Lock();
+  spec::FoldOverviewLocked(band, centre, codes);
+  spec::Unlock();
+}
+
 void DemoSweep(const SweepPlan& p) {
   static uint8_t codes[spec::kFftN];
   const unsigned segs = (p.band.end - p.band.start + spec::kSegMhz - 1) / spec::kSegMhz;
@@ -288,6 +327,13 @@ void DemoSweep(const SweepPlan& p) {
     Fold(p, k, centre, codes);
   }
   Finish(p);
+  int ob;
+  unsigned oc;
+  if (NextOverview(p.band_idx, &ob, &oc)) {
+    spec::DemoSegment(oc, codes);
+    vTaskDelay(pdMS_TO_TICKS(28));
+    FoldOverview(ob, oc, codes);
+  }
 }
 
 void RadioTask(void*) {
@@ -343,7 +389,7 @@ void RadioTask(void*) {
       vTaskDelay(pdMS_TO_TICKS(80));
       continue;
     }
-    const unsigned segs = (p.band.end - p.band.start + spec::kSegMhz - 1) / spec::kSegMhz;
+    const unsigned segs = spec::BandSegs(p.band);
     bool ok = true;
     for (unsigned k = 0; k < segs && ok; k++) {
       if (!Fresh(p.gen)) { ok = false; break; }
@@ -367,6 +413,11 @@ void RadioTask(void*) {
     if (ok) {
       Finish(p);
       stat_sweeps++;
+      int ob;
+      unsigned oc;
+      if (NextOverview(p.band_idx, &ob, &oc) && Fresh(p.gen)) {
+        if (Capture(c, oc, codes)) FoldOverview(ob, oc, codes);
+      }
     }
     const uint64_t now = spec::NowMs();
     if (now - stat_t0 >= 10000) {

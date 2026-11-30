@@ -15,10 +15,10 @@
 namespace spec {
 
 const Band kBands[kBandCount] = {
-    {"2.4 GHz", "2.4 GHz", 2402, 2482, 1, 13, 1, 1, 2407},
-    {"5 GHz ch 36-64", "5G 36-64", 5170, 5330, 36, 64, 4, 4, 5000},
-    {"5 GHz ch 100-144", "5G 100-144", 5490, 5730, 100, 144, 4, 4, 5000},
-    {"5 GHz ch 149-165", "5G 149-165", 5735, 5855, 149, 165, 4, 4, 5000},
+    {"2.4 GHz", "2.4 GHz", 2402, 2482, 1, 13, 1, 2407},
+    {"5 GHz ch 36-64", "5G 36-64", 5170, 5330, 36, 64, 4, 5000},
+    {"5 GHz ch 100-144", "5G 100-144", 5490, 5730, 100, 144, 4, 5000},
+    {"5 GHz ch 149-165", "5G 149-165", 5735, 5855, 149, 165, 4, 5000},
 };
 
 namespace {
@@ -36,6 +36,31 @@ inline uint8_t CodeToHeat(uint8_t code) {
   const float v = db * 255.0f / kGreenDb;
   return v > 255.0f ? 255 : static_cast<uint8_t>(v);
 }
+
+template <typename T>
+T* Psram(size_t n) {
+  return static_cast<T*>(heap_caps_calloc(n, sizeof(T), MALLOC_CAP_SPIRAM));
+}
+
+// The bins of a capture centred on `centre`, DC masked, in frequency order.
+void Shift(const uint8_t* codes, uint8_t* sh) {
+  for (int i = 0; i < kFftN; i++) sh[i] = codes[(i + kFftN / 2) % kFftN];
+  const int c = kFftN / 2;
+  const uint8_t lo = sh[c - kDcMaskBins - 1], hi = sh[c + kDcMaskBins + 1];
+  for (int i = c - kDcMaskBins; i <= c + kDcMaskBins; i++) sh[i] = static_cast<uint8_t>((lo + hi) / 2);
+}
+
+// The FFT bin of a capture at `centre` that holds `mhz`, or -1 outside its central 32 MHz.
+inline int BinOf(float mhz, unsigned centre) {
+  const float off = mhz - static_cast<float>(centre);
+  if (off < -kSegMhz / 2.0f || off >= kSegMhz / 2.0f) return -1;
+  return kFftN / 2 + static_cast<int>(floorf(off / kBinMhz + 0.5f));
+}
+
+uint8_t Percentile15(uint8_t* v, int n) {
+  std::nth_element(v, v + n * 15 / 100, v + n);
+  return v[n * 15 / 100];
+}
 }  // namespace
 
 uint64_t NowMs() { return static_cast<uint64_t>(esp_timer_get_time() / 1000); }
@@ -44,9 +69,14 @@ Model& M() { return g_model; }
 
 void Init() {
   g_lock = xSemaphoreCreateMutex();
-  g_model.wf = static_cast<uint8_t*>(heap_caps_calloc(kWfRows * kCols, 1, MALLOC_CAP_SPIRAM));
-  g_model.dens = static_cast<uint32_t*>(
-      heap_caps_calloc(kCols * kLev, sizeof(uint32_t), MALLOC_CAP_SPIRAM));
+  Model& m = g_model;
+  m.col = Psram<uint8_t>(kMaxBins);
+  m.shown = Psram<uint8_t>(kMaxBins);
+  m.peak = Psram<uint8_t>(kMaxBins);
+  m.avg_lin = Psram<float>(kMaxBins);
+  m.row_sum = Psram<float>(kMaxBins);
+  m.wf = Psram<uint8_t>(static_cast<size_t>(kWfRows) * kMaxBins);
+  m.dens = Psram<uint32_t>(static_cast<size_t>(kMaxBins) * kLev);
   Lock();
   ResetLocked();
   Unlock();
@@ -61,21 +91,21 @@ void ResetLocked() {
   Model& m = g_model;
   m.generation++;
   m.has_data = false;
-  std::memset(m.col, 0, sizeof m.col);
-  std::memset(m.shown, 0, sizeof m.shown);
-  std::memset(m.peak, 0, sizeof m.peak);
-  for (int x = 0; x < kCols; x++) {
+  memset(m.col, 0, kMaxBins);
+  memset(m.shown, 0, kMaxBins);
+  memset(m.peak, 0, kMaxBins);
+  for (int x = 0; x < kMaxBins; x++) {
     m.avg_lin[x] = -1.0f;
     m.row_sum[x] = 0.0f;
   }
   for (float& f : m.seg_floor) f = -1.0f;
-  if (m.wf) std::memset(m.wf, 0, kWfRows * kCols);
+  memset(m.wf, 0, static_cast<size_t>(kWfRows) * kMaxBins);
   m.wf_head = 0;
   m.wf_rows = 0;
   m.wf_version++;
   m.row_n = 0;
   m.row_t0_ms = NowMs();
-  if (m.dens) std::memset(m.dens, 0, kCols * kLev * sizeof(uint32_t));
+  memset(m.dens, 0, static_cast<size_t>(kMaxBins) * kLev * sizeof(uint32_t));
   m.sweeps = 0;
   for (int i = 0; i < kMaxCh; i++) {
     m.ch_busy[i] = -1;
@@ -83,14 +113,6 @@ void ResetLocked() {
     m.ch_total[i] = 0;
   }
   m.data_version++;
-}
-
-float ColToMhz(const Band& b, int x) {
-  return b.start + (x + 0.5f) * static_cast<float>(b.end - b.start) / kCols;
-}
-
-int MhzToCol(const Band& b, float mhz) {
-  return static_cast<int>((mhz - b.start) * kCols / static_cast<float>(b.end - b.start));
 }
 
 unsigned NearestChannel(const Band& b, float mhz) {
@@ -107,13 +129,13 @@ unsigned NearestChannel(const Band& b, float mhz) {
 }
 
 // The quietest channel, as the siblings choose it: on 2.4 GHz only 1, 6 and 11 count.
-int BestQuietChannel(const Band& b, int* out_pct) {
+int BestQuietChannel(const Band& b, const int8_t* busy, int* out_pct) {
   int best = -1, bp = 101, i = 0;
   for (unsigned ch = b.ch_first; ch <= b.ch_last && i < kMaxCh; ch += b.ch_step, i++) {
-    if (g_model.ch_busy[i] < 0) continue;
+    if (busy[i] < 0) continue;
     if (b.ch_base_mhz < 3000 && ch != 1 && ch != 6 && ch != 11) continue;
-    if (g_model.ch_busy[i] < bp) {
-      bp = g_model.ch_busy[i];
+    if (busy[i] < bp) {
+      bp = busy[i];
       best = static_cast<int>(ch);
     }
   }
@@ -121,41 +143,27 @@ int BestQuietChannel(const Band& b, int* out_pct) {
   return best;
 }
 
-// One capture at `centre` MHz (N codes, natural FFT order) into the columns it covers, each
-// slice levelled against its own smoothed 15th-percentile noise floor so strong access points
-// never leave steps at the slice seams.
+// One capture at `centre` MHz (N codes, natural FFT order) into the bins of the band it
+// covers, levelled against that slice's own smoothed 15th-percentile noise floor so strong
+// access points never leave steps at the slice seams.
 void FoldSegmentLocked(const Band& b, unsigned k, unsigned centre, const uint8_t* codes) {
   Model& m = g_model;
   static uint8_t sh[kFftN];
-  for (int i = 0; i < kFftN; i++) sh[i] = codes[(i + kFftN / 2) % kFftN];
-  const int c = kFftN / 2;
-  const uint8_t lo = sh[c - kDcMaskBins - 1], hi = sh[c + kDcMaskBins + 1];
-  for (int i = c - kDcMaskBins; i <= c + kDcMaskBins; i++) sh[i] = static_cast<uint8_t>((lo + hi) / 2);
-
-  const float mhz_per_bin = 80.0f / kFftN;
-  const float mhz_per_col = static_cast<float>(b.end - b.start) / kCols;
+  static uint8_t tmp[kFftN];
+  Shift(codes, sh);
+  const int n_bins = BandBins(b);
   int x0 = -1, x1 = -1;
-  for (int x = 0; x < kCols; x++) {
-    const float f = b.start + (x + 0.5f) * mhz_per_col;
-    const float off = f - static_cast<float>(centre);
-    if (off < -kSegMhz / 2.0f || off >= kSegMhz / 2.0f) continue;
-    const int b0 = c + static_cast<int>((off - mhz_per_col / 2.0f) / mhz_per_bin);
-    int b1 = c + static_cast<int>((off + mhz_per_col / 2.0f) / mhz_per_bin);
-    if (b1 < b0) b1 = b0;
-    uint8_t mx = 0;
-    for (int bb = b0; bb <= b1; bb++)
-      if (bb >= 0 && bb < kFftN && sh[bb] > mx) mx = sh[bb];
-    m.col[x] = mx;
+  for (int x = 0; x < n_bins; x++) {
+    const int bin = BinOf(BinToMhz(b, x + 0.5f), centre);
+    if (bin < 0) continue;
+    m.col[x] = sh[bin];
     if (x0 < 0) x0 = x;
     x1 = x;
   }
   if (x0 < 0) return;
-
-  static uint8_t sorted[kCols];
   const int n = x1 - x0 + 1;
-  std::memcpy(sorted, &m.col[x0], n);
-  std::nth_element(sorted, sorted + n * 15 / 100, sorted + n);
-  const float now_fl = sorted[n * 15 / 100];
+  memcpy(tmp, &m.col[x0], n);
+  const float now_fl = Percentile15(tmp, n);
   float* fl = &m.seg_floor[k < kMaxSegs ? k : kMaxSegs - 1];
   *fl = (*fl < 0.0f) ? now_fl : (*fl * 0.85f + now_fl * 0.15f);
   for (int x = x0; x <= x1; x++) {
@@ -166,17 +174,17 @@ void FoldSegmentLocked(const Band& b, unsigned k, unsigned centre, const uint8_t
 
 void FinishSweepLocked(const Band& b) {
   Model& m = g_model;
+  const int n_bins = BandBins(b);
   m.has_data = true;
   m.sweeps++;
   m.sweep_count_total++;
-  for (int x = 0; x < kCols; x++) {
+  for (int x = 0; x < n_bins; x++) {
     if (m.col[x] > m.peak[x]) m.peak[x] = m.col[x];
     const float p = ToLin(m.col[x]);
     m.avg_lin[x] = (m.avg_lin[x] < 0.0f) ? p : (m.avg_lin[x] * 0.75f + p * 0.25f);
     m.shown[x] = ToCode(m.avg_lin[x]);
     m.row_sum[x] += p;
-    int bin = static_cast<int>(floorf(DbOf(m.col[x]) + kPadDb));
-    bin = std::clamp(bin, 0, kLev - 1);
+    const int bin = std::clamp(static_cast<int>(floorf(DbOf(m.col[x]) + kPadDb)), 0, kLev - 1);
     m.dens[x * kLev + bin]++;
   }
   m.row_n++;
@@ -184,8 +192,8 @@ void FinishSweepLocked(const Band& b) {
   int idx = 0;
   for (unsigned ch = b.ch_first; ch <= b.ch_last && idx < kMaxCh; ch += b.ch_step, idx++) {
     const float cm = static_cast<float>(b.ch_base_mhz + 5 * ch);
-    const int x0 = MhzToCol(b, cm - 10.0f), x1 = MhzToCol(b, cm + 10.0f);
-    if (x0 < 0 || x1 > kCols) {
+    const int x0 = static_cast<int>(MhzToBin(b, cm - 10.0f)), x1 = static_cast<int>(MhzToBin(b, cm + 10.0f));
+    if (x0 < 0 || x1 > n_bins) {
       m.ch_busy[idx] = -1;
       continue;
     }
@@ -196,12 +204,24 @@ void FinishSweepLocked(const Band& b) {
     if (m.ch_total[idx] > 0) m.ch_busy[idx] = static_cast<int8_t>((m.ch_hot[idx] * 100ULL) / m.ch_total[idx]);
   }
 
+  // The overview of this band, from this sweep: the strongest bin in each MHz.
+  Overview& ov = m.ov[m.band % kBandCount];
+  const int per = static_cast<int>(1.0f / kBinMhz + 0.5f);  // ~13 bins per MHz
+  for (unsigned f = 0; f < b.end - b.start && f < sizeof ov.level; f++) {
+    uint8_t mx = 0;
+    const int x0 = static_cast<int>(f / kBinMhz);
+    for (int x = x0; x < x0 + per && x < n_bins; x++) mx = std::max(mx, m.col[x]);
+    ov.level[f] = std::max<uint8_t>(mx, 1);
+  }
+  ov.updated_ms = NowMs();
+  ov.version++;
+
   // A waterfall row every 500 ms: the mean power of the sweeps since the last row.
   const uint64_t t = NowMs();
-  if (t - m.row_t0_ms >= 500 && m.row_n > 0) {
+  if (t - m.row_t0_ms >= kWfRowMs && m.row_n > 0) {
     m.wf_head = (m.wf_head + kWfRows - 1) % kWfRows;
-    uint8_t* row = m.wf + m.wf_head * kCols;
-    for (int x = 0; x < kCols; x++) {
+    uint8_t* row = m.wf + static_cast<size_t>(m.wf_head) * kMaxBins;
+    for (int x = 0; x < n_bins; x++) {
       row[x] = CodeToHeat(ToCode(m.row_sum[x] / m.row_n));
       m.row_sum[x] = 0.0f;
     }
@@ -211,6 +231,29 @@ void FinishSweepLocked(const Band& b) {
     m.wf_version++;
   }
   m.data_version++;
+}
+
+void FoldOverviewLocked(int band, unsigned centre, const uint8_t* codes) {
+  static uint8_t sh[kFftN], tmp[kFftN];
+  const Band& b = kBands[band];
+  Shift(codes, sh);
+  const int lo = kFftN / 2 - static_cast<int>(kSegMhz / 2 / kBinMhz);
+  const int hi = kFftN / 2 + static_cast<int>(kSegMhz / 2 / kBinMhz);
+  memcpy(tmp, sh + lo, hi - lo);
+  const int fl = Percentile15(tmp, hi - lo);
+  Overview& ov = g_model.ov[band];
+  for (int f = static_cast<int>(centre) - kSegMhz / 2; f < static_cast<int>(centre) + kSegMhz / 2; f++) {
+    if (f < static_cast<int>(b.start) || f >= static_cast<int>(b.end)) continue;
+    uint8_t mx = 0;
+    for (float sub = 0; sub < 1.0f; sub += kBinMhz) {
+      const int bin = BinOf(f + sub, centre);
+      if (bin >= 0) mx = std::max(mx, sh[bin]);
+    }
+    const int v = std::clamp(static_cast<int>(mx) - fl + kFloorCode, 1, 255);
+    ov.level[f - b.start] = static_cast<uint8_t>(v);
+  }
+  ov.updated_ms = NowMs();
+  ov.version++;
 }
 
 // ── Demo scene (same as the CardputerZero app's simulator) ──────────────────────────────────
