@@ -23,11 +23,16 @@
   <img src="https://img.shields.io/badge/radio-receive%20only-success" alt="Receive only">
 </p>
 
-<!-- TODO photos: docs/images/tab5-24ghz.jpg and docs/images/tab5-5ghz.jpg, a Tab5 with a
-     LilyGO T-Dongle-C5 in its USB-A port, as the CardputerZero README has. -->
 <p align="center">
-  <img src="screenshots/live-24ghz.png" width="880" alt="The Tab5 screen: 2.4 GHz trace with Wi-Fi channel overlay over a waterfall, an overview of every band above it, and the channel scorecard beside it">
+  <img src="docs/images/tab5-24ghz.jpg" width="880" alt="An M5Stack Tab5 with a LilyGO T-Dongle-C5 plugged into its USB-A port, showing a live 2.4 GHz spectrum, waterfall, band overview and channel scorecard">
 </p>
+
+<p align="center">
+  <img src="docs/images/tab5-5ghz.jpg" width="440" alt="An M5Stack Tab5 with a LilyGO T-Dongle-C5, zoomed in on 5 GHz channel 52 with 80 MHz channel blocks">
+  <img src="docs/images/tab5-density.jpg" width="440" alt="An M5Stack Tab5 with a LilyGO T-Dongle-C5, showing the 2.4 GHz density view under the live trace">
+</p>
+
+<p align="center"><sub>Studio backdrop edited from photos of the real device. Every screen is an unedited screenshot from the Tab5.</sub></p>
 
 ## What is it?
 
