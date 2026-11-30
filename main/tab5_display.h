@@ -2,7 +2,7 @@
 // Copied from MooncakeUI (https://github.com/Forairaaaaa/mooncake-ui) examples/platforms/
 // m5stack_tab5_esp32p4/main/tab5_display.h at the commit in components/mooncake-ui/VENDORED.md.
 // Copyright (c) 2026 Forairaaaaa, MIT licence (components/mooncake-ui/LICENSE).
-// Modified by James Julier, 2026: namespace and log tag.
+// Modified by James Julier, 2026: namespace, log tag, and ReadTouches() for two-finger zoom.
 
 #pragma once
 
@@ -157,6 +157,17 @@ class Tab5DisplayBackend final : public render::IDisplayBackend {
     point = {static_cast<int16_t>(std::clamp<int>(sample.x, 0, width_ - 1)),
              static_cast<int16_t>(std::clamp<int>(sample.y, 0, height_ - 1))};
     return true;
+  }
+
+  // Up to `max` touch points (the Tab5's touch controller reports several fingers).
+  int ReadTouches(render::Point* points, int max) {
+    lgfx::touch_point_t samples[4]{};
+    const int n = display_.getTouch(samples, static_cast<uint_fast8_t>(std::min(max, 4)));
+    for (int i = 0; i < n; i++) {
+      points[i] = {static_cast<int16_t>(std::clamp<int>(samples[i].x, 0, width_ - 1)),
+                   static_cast<int16_t>(std::clamp<int>(samples[i].y, 0, height_ - 1))};
+    }
+    return n;
   }
 
   bool present_ok() const { return present_ok_; }

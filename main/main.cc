@@ -14,6 +14,7 @@
 
 #include "console.h"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -38,8 +39,9 @@ void Run(tab5::Tab5DisplayBackend& backend) {
     ESP_LOGE(TAG, "unexpected screen %dx%d", caps.width, caps.height);
     return;
   }
-  static render::StaticDisplayList<768> current;
-  static render::StaticDisplayList<768> history;
+  // In PSRAM: internal RAM is short on the P4 and the lists are large.
+  EXT_RAM_BSS_ATTR static render::StaticDisplayList<768> current;
+  EXT_RAM_BSS_ATTR static render::StaticDisplayList<768> history;
   auto& list = current.List();
   render::SoftwareRasterizer rasterizer;
   render::CompositorConfig config{};
@@ -54,23 +56,37 @@ void Run(tab5::Tab5DisplayBackend& backend) {
   ESP_LOGI(TAG, "touch %s", touch ? "ready" : "unavailable");
   uint32_t last_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000), last_touch_ms = last_ms;
   render::Point touch_pos{};
-  bool touched = false;
+  bool touched = false, two = false;
   int64_t stat_t0 = esp_timer_get_time(), render_us = 0, present_us = 0;
   uint32_t frames = 0, dirty_px = 0;
   for (;;) {
     const auto now_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
     if (touch && now_ms - last_touch_ms >= 8) {
       last_touch_ms = now_ms;
-      render::Point p;
-      const bool down = backend.ReadTouch(p);
-      if (down && (!touched || p.x != touch_pos.x || p.y != touch_pos.y)) {
-        ui::OnInput({.type = touched ? core::InputEventType::kPointerMove : core::InputEventType::kPointerDown,
-                     .timestamp_ms = now_ms, .pos = p});
-        touch_pos = p;
-      } else if (!down && touched) {
-        ui::OnInput({.type = core::InputEventType::kPointerUp, .timestamp_ms = now_ms, .pos = touch_pos});
+      render::Point pts[2];
+      const int n = backend.ReadTouches(pts, 2);
+      if (n >= 2) {
+        // Two fingers: zoom and pan. One finger left over afterwards is ignored until it lifts.
+        ui::OnTwoFinger(pts[0], pts[1]);
+        two = true;
+      } else if (two) {
+        if (n == 0) {
+          ui::OnTwoFingerEnd();
+          two = false;
+          touched = false;
+        }
+      } else {
+        const bool down = n == 1;
+        const render::Point p = pts[0];
+        if (down && (!touched || p.x != touch_pos.x || p.y != touch_pos.y)) {
+          ui::OnInput({.type = touched ? core::InputEventType::kPointerMove : core::InputEventType::kPointerDown,
+                       .timestamp_ms = now_ms, .pos = p});
+          touch_pos = p;
+        } else if (!down && touched) {
+          ui::OnInput({.type = core::InputEventType::kPointerUp, .timestamp_ms = now_ms, .pos = touch_pos});
+        }
+        touched = down;
       }
-      touched = down;
     }
     ui::Update(now_ms - last_ms, now_ms);
     last_ms = now_ms;

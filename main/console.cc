@@ -126,7 +126,14 @@ void Poll(const mcui::render::Surface& frame) {
     if (!strcmp(t, "shot")) Shot(frame, 1);
     else if (!strcmp(t, "shot2")) Shot(frame, 2);
     else if (!strncmp(t, "band ", 5)) ui::SetBand(atoi(t + 5));
-    else if (!strncmp(t, "view ", 5)) ui::SetView(atoi(t + 5));
+    else if (!strncmp(t, "pane ", 5)) ui::SetPane(atoi(t + 5));
+    else if (!strncmp(t, "width ", 6)) ui::SetWidth(atoi(t + 6));
+    else if (!strncmp(t, "zoom ", 5)) ui::ZoomChannel(atoi(t + 5));
+    else if (!strncmp(t, "pinch ", 6)) {
+      int a = 0, b = 0, c = 0, d = 0;
+      if (sscanf(t + 6, "%d %d %d %d", &a, &b, &c, &d) == 4)
+        ui::Pinch(static_cast<int16_t>(a), static_cast<int16_t>(b), static_cast<int16_t>(c), static_cast<int16_t>(d));
+    }
     else if (!strcmp(t, "usb off")) UsbPower(false);
     else if (!strcmp(t, "usb on")) UsbPower(true);
     else if (!strcmp(t, "demo on")) ui::SetDemo(true);
