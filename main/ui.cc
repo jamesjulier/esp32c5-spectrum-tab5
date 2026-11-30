@@ -32,6 +32,7 @@
 #include "mooncake_ui/kit/state_store.h"
 #include "mooncake_ui/kit/style.h"
 #include "mooncake_ui/render/frame_arena.h"
+#include "launcher.h"
 #include "spectrum.h"
 
 namespace ui {
@@ -434,6 +435,10 @@ void Text(Canvas& c, uint32_t id, int x, int y, const char* s, const mcui::rende
 }
 
 // ── Header ──────────────────────────────────────────────────────────────────────────────────
+// A launcher in the factory partition to go back to (launcher.h); read once at start.
+bool g_launcher = false;
+constexpr int kHdrBtnW = 132, kHdrBtnGap = 16;
+
 void DrawHeader(Canvas& c) {
   const auto& s = g_snap;
   Text(c, HashId("hdr.title"), 24, 12, s.band.name, kFontTitle, kTextHi);
@@ -452,7 +457,8 @@ void DrawHeader(Canvas& c) {
   }
 
   int right = kW - 24;
-  if (s.link == spec::Link::kDemo) right -= 132 + 16;  // room for End demo
+  if (g_launcher) right -= kHdrBtnW + kHdrBtnGap;      // room for Launcher
+  if (s.link == spec::Link::kDemo) right -= kHdrBtnW + kHdrBtnGap;  // room for End demo
   const char* who = s.paused ? "Paused"
                     : s.link == spec::Link::kConnected ? s.board
                     : s.link == spec::Link::kDemo      ? "Demo"
@@ -665,7 +671,7 @@ void DrawPanel(Canvas& c) {
 }
 
 // ── Kit chrome: controls, header buttons, the waiting card ─────────────────────────────────
-enum class Action { kNone, kPane, kOverlay, kWidth, kPeak, kPause, kClear, kDemoOn, kDemoOff, kFullBand };
+enum class Action { kNone, kPane, kOverlay, kWidth, kPeak, kPause, kClear, kDemoOn, kDemoOff, kFullBand, kLauncher };
 
 mcui::kit::PageContext Context(Canvas* canvas, const InputEvent* input, const GestureEvent* gesture, Rect viewport) {
   mcui::kit::PageContext ctx{};
@@ -740,9 +746,15 @@ Action BuildKit(Canvas* canvas, const InputEvent* input, const GestureEvent* ges
       });
     });
   } else if (g_snap.link == spec::Link::kDemo) {
-    PageBuilder pb(Context(canvas, input, gesture, R(kW - 24 - 132, 8, 132, 48)));
-    if (pb.Button({.id = HashId("hdr.demo.end"), .label = "End demo", .width = 132, .height = 48}).clicked)
+    const int x = kW - 24 - kHdrBtnW - (g_launcher ? kHdrBtnW + kHdrBtnGap : 0);
+    PageBuilder pb(Context(canvas, input, gesture, R(x, 8, kHdrBtnW, 48)));
+    if (pb.Button({.id = HashId("hdr.demo.end"), .label = "End demo", .width = kHdrBtnW, .height = 48}).clicked)
       action = Action::kDemoOff;
+  }
+  if (g_launcher) {
+    PageBuilder pb(Context(canvas, input, gesture, R(kW - 24 - kHdrBtnW, 8, kHdrBtnW, 48)));
+    if (pb.Button({.id = HashId("hdr.launcher"), .label = "Launcher", .width = kHdrBtnW, .height = 48}).clicked)
+      action = Action::kLauncher;
   }
   std::swap(g_hits, g_next_hits);
   return action;
@@ -757,6 +769,8 @@ void Handle(Action a) {
     g_overlay = !g_overlay;
   } else if (a == Action::kFullBand) {
     FullBand();
+  } else if (a == Action::kLauncher) {
+    launcher::Return();   // restarts; returns only if it could not
   } else if (a == Action::kWidth) {
     // the overlay reads g_width_sel
   } else {
@@ -833,6 +847,7 @@ void SetMarkerFrom(Point p) {
 }  // namespace
 
 bool Init() {
+  g_launcher = launcher::Available();
   const size_t px = static_cast<size_t>(kPlotW) * (kTraceH + kPaneH) + static_cast<size_t>(kOvW) * kOvH;
   auto* mem = static_cast<uint16_t*>(heap_caps_aligned_alloc(64, px * 2, MALLOC_CAP_SPIRAM));
   if (!mem) {
