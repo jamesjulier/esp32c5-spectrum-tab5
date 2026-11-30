@@ -635,6 +635,9 @@ void Update(uint32_t dt_ms, uint32_t) {
       char msg[96];
       snprintf(msg, sizeof msg, "Connected: %s", g_snap.board);
       Toast(msg, 3000);
+    } else if (g_last_link == spec::Link::kConnected) {
+      Toast("Board unplugged", 3000);
+      g_cursor = -1;
     }
     g_last_link = g_snap.link;
   }

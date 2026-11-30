@@ -303,11 +303,11 @@ void RadioTask(void*) {
         // A board plugged in (or powered with the Tab5) may still be starting: try a few times
         // before saying it is not answering.
         bool ok = false;
-        for (int attempt = 0; attempt < 4 && !ok && !s_gone; attempt++) {
+        for (int attempt = 0; attempt < 6 && !ok && !s_gone; attempt++) {
           ok = Handshake(c);
           if (!ok) {
             ESP_LOGW(TAG, "board not answering (attempt %d)", attempt + 1);
-            if (attempt >= 1)
+            if (attempt >= 3)
               SetStatus(spec::Link::kConnecting, "",
                         "The board is not answering. Is it running the esp32c5-spectrum firmware?");
             vTaskDelay(pdMS_TO_TICKS(1000));
@@ -332,8 +332,7 @@ void RadioTask(void*) {
       ESP_LOGI(TAG, "board unplugged");
       CloseDevice(c);
       spec::Lock();
-      spec::M().has_data = false;
-      spec::M().data_version++;
+      spec::ResetLocked();  // clear the trace and history: they belong to the board that left
       spec::Unlock();
       SetStatus(spec::Link::kSearching, "", "Board unplugged. Waiting for a board on the USB-A port");
       continue;
