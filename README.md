@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://jamesjulier.github.io/esp32c5-spectrum/#firmware"><b>Flash an ESP32-C5 board</b></a> ·
   <a href="https://github.com/jamesjulier/esp32c5-spectrum"><b>Main esp32c5-spectrum repo</b></a> ·
+  <a href="https://github.com/jamesjulier/esp32c5-spectrum-cardputer"><b>CardputerZero app</b></a> ·
   <a href="#how-to-use-it">How to use it</a> ·
   <a href="#touch-controls">Touch controls</a>
 </p>
